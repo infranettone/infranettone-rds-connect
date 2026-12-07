@@ -37,6 +37,13 @@ class Window(Adw.ApplicationWindow):
         self.ready_only = Gtk.ToggleButton(icon_name="network-transmit-receive-symbolic", active=True,
                                            tooltip_text="Solo las disponibles y con algún bastión con SSM")
         self.ready_only.connect("toggled", lambda *_: self._filter())
+        # Dos apartados sobre la misma lista: las bases (instancias y clústeres) o los RDS Proxy.
+        self.show_dbs = Gtk.ToggleButton(label="Bases", active=True, tooltip_text="Instancias y clústeres")
+        self.show_proxies = Gtk.ToggleButton(label="Proxies", group=self.show_dbs, tooltip_text="RDS Proxy")
+        self.show_proxies.connect("toggled", lambda *_: self._filter())
+        section = Gtk.Box(css_classes=["linked"])
+        section.append(self.show_dbs)
+        section.append(self.show_proxies)
 
         header = Adw.HeaderBar(title_widget=self.search)
         self.refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic",
@@ -49,6 +56,7 @@ class Window(Adw.ApplicationWindow):
         header.pack_end(self.refresh_btn)
         header.pack_end(prefs)
         header.pack_end(commands)
+        header.pack_start(section)
         header.pack_start(self.ready_only)
         about = Gtk.Button(icon_name="help-about-symbolic", tooltip_text=f"Acerca de · versión {app_version()}")
         about.connect("clicked", lambda *_: self._about())
@@ -95,7 +103,8 @@ class Window(Adw.ApplicationWindow):
         GLib.idle_add(append)
 
     def toast(self, msg: str) -> None:
-        self.toasts.add_toast(Adw.Toast(title=msg, timeout=4))
+        # El título es marcado: una URL con «&» lo rompe y el aviso no sale.
+        self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(msg), timeout=4))
 
     def scan(self) -> None:
         if self.busy:
@@ -179,13 +188,14 @@ class Window(Adw.ApplicationWindow):
     def _database_row(self, d: Database) -> Adw.ActionRow:
         b = next((b for b in d.bastions if b.id == self._bastion(d)), None)
         details = [f"{d.engine} {d.version}".strip(), d.region, d.host, d.instance_class,
-                   "clúster" if d.cluster else "", d.status if d.status != "available" else "",
+                   "clúster" if d.cluster else "", "lectura: sí" if d.proxy and d.reader_host else "", d.status if d.status != "available" else "",
                    f"por {b.label}" if b else "sin bastión con SSM"]
         row = Adw.ActionRow(title=GLib.markup_escape_text(d.id),
                             subtitle=GLib.markup_escape_text(" · ".join(x for x in details if x)),
                             subtitle_lines=2, activatable=self._ready(d))
         ready = self._ready(d)
-        row.add_prefix(Gtk.Image(icon_name="drive-harddisk-symbolic" if ready else "network-offline-symbolic",
+        icon = "network-server-symbolic" if d.proxy else "drive-harddisk-symbolic"
+        row.add_prefix(Gtk.Image(icon_name=icon if ready else "network-offline-symbolic",
                                  css_classes=[] if ready else ["dim-label"]))
         client = session.client_for(d)
         if client:
@@ -209,18 +219,26 @@ class Window(Adw.ApplicationWindow):
         if d.reader_host:
             items.append(("Copiar el endpoint de lectura", lambda: self._copy(f"{d.reader_host}:{d.port}")))
         if d.user:
-            items.append(("Copiar el usuario maestro", lambda: self._copy(d.user)))
+            items.append(("Copiar el usuario del proxy" if d.proxy else "Copiar el usuario maestro", lambda: self._copy(d.user)))
         if d.secret_arn:
             items.append(("Copiar la contraseña (Secrets Manager)", lambda: self._copy_password(d)))
         if d.secret_arn:
             items.append(("Copiar la URL del secreto", lambda: self._copy(d.secret_url)))
+            if d.proxy:  # los otros secretos del proxy
+                for arn in d.related_secrets[:8]:
+                    name = arn.split(":secret:", 1)[-1].rsplit("-", 1)[0]
+                    url = (f"https://{d.region}.console.aws.amazon.com/secretsmanager/secret"
+                           f"?name={GLib.uri_escape_string(name, None, False)}&region={d.region}")
+                    items.append((f"Copiar la URL del secreto «{name}»", lambda url=url: self._copy(url)))
         else:
             # Encontrados por nombre: todos, con su nombre, para elegir el bueno (p. ej. uno por entorno).
             for name, url in d.secrets[:8]:
                 items.append((f"Copiar la URL del secreto «{name}»", lambda url=url: self._copy(url)))
+        anchor = f"proxy-details:id={d.id}" if d.proxy \
+            else f"database:id={d.id};is-cluster={'true' if d.cluster else 'false'}"
         items.append(("Abrir en la consola de AWS", lambda: Gtk.UriLauncher.new(
-            f"https://{d.region}.console.aws.amazon.com/rds/home?region={d.region}"
-            f"#database:id={d.id};is-cluster={'true' if d.cluster else 'false'}").launch(self, None, None, None)))
+            f"https://{d.region}.console.aws.amazon.com/rds/home?region={d.region}#{anchor}")
+            .launch(self, None, None, None)))
         menu, group = Gio.Menu(), Gio.SimpleActionGroup()
         for n, (label, cb) in enumerate(items):
             action = Gio.SimpleAction(name=f"a{n}")
@@ -235,16 +253,18 @@ class Window(Adw.ApplicationWindow):
     def _filter(self) -> None:
         text = self.search.get_text().strip()
         ready_only = self.ready_only.get_active()
+        proxies = self.show_proxies.get_active()
+        pool = [d for d in self.databases if d.proxy == proxies]
         shown = 0
         for row, d in self.rows:
-            visible = (not ready_only or self._ready(d)) and (not text or d.matches(text))
+            visible = d.proxy == proxies and (not ready_only or self._ready(d)) and (not text or d.matches(text))
             row.set_visible(visible)
             shown += visible
         for g, rows in self.groups:
             g.set_visible(not rows or any(r.get_visible() for r in rows))
-        self.summary.set_label(f"{shown} de {len(self.databases)} bases de datos · "
-                               f"{sum(self._ready(d) for d in self.databases)} accesibles · "
-                               f"{len({d.account for d in self.databases})} cuentas"
+        self.summary.set_label(f"{shown} de {len(pool)} {'proxies' if proxies else 'bases de datos'} · "
+                               f"{sum(self._ready(d) for d in pool)} accesibles · "
+                               f"{len({d.account for d in pool})} cuentas"
                                + (f" · {len(self.errors)} perfiles sin acceso" if self.errors else ""))
 
     # --- acciones ---

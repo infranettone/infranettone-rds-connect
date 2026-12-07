@@ -91,7 +91,8 @@ def banner(d: Database, bastion: str, local_port: int, reader: bool = False) -> 
     via = f"{b.label}" if b else bastion
     if b and d.vpc and b.vpc != d.vpc:
         via += f" · otra VPC ({b.vpc})"
-    kind = ("clúster, endpoint de lectura" if reader else "clúster, endpoint de escritura") if d.cluster \
+    kind = ("proxy, endpoint de lectura" if reader else "proxy") if d.proxy else \
+        ("clúster, endpoint de lectura" if reader else "clúster, endpoint de escritura") if d.cluster \
         else "instancia"
     scheme = "postgresql" if d.family == "postgres" else "mysql" if d.family == "mysql" else ""
     rows = [
@@ -104,7 +105,8 @@ def banner(d: Database, bastion: str, local_port: int, reader: bool = False) -> 
         ("Bastión", via),
         ("Usuario", d.user),
         ("Base inicial", d.db_name or ("postgres" if d.family == "postgres" else "")),
-        ("Contraseña", "Secrets Manager (gestionada por RDS)" if d.secret_arn
+        ("Contraseña", "Secrets Manager (el secreto del proxy)" if d.secret_arn and d.proxy
+         else "Secrets Manager (gestionada por RDS)" if d.secret_arn
          else "IAM (token)" if d.iam_auth else "la de siempre (no hay secreto enlazado)"),
         ("Secreto", d.secret_url),
     ]
@@ -160,14 +162,24 @@ def open_client(d: Database, bastion: str, reader: bool = False) -> None:
                *(["--reader"] if reader else [])], f"{d.id}")
 
 
-def password(d: Database) -> str:
-    """Contraseña maestra de Secrets Manager (si RDS la gestiona), o vacío."""
+def _secret(d: Database) -> dict:
     if not d.secret_arn:
-        return ""
+        return {}
     import boto3
 
     sm = boto3.Session(profile_name=d.profile, region_name=d.region).client("secretsmanager")
-    return json.loads(sm.get_secret_value(SecretId=d.secret_arn)["SecretString"]).get("password", "")
+    return json.loads(sm.get_secret_value(SecretId=d.secret_arn)["SecretString"])
+
+
+def password(d: Database) -> str:
+    """Contraseña maestra de Secrets Manager (si RDS la gestiona, o la del secreto del proxy), o vacío."""
+    return _secret(d).get("password", "")
+
+
+def credentials(d: Database) -> tuple[str, str]:
+    """(usuario, contraseña): el proxy no tiene usuario maestro, va en su secreto."""
+    s = _secret(d)
+    return d.user or s.get("username", ""), s.get("password", "")
 
 
 def iam_token(d: Database, host: str) -> str:
@@ -201,7 +213,8 @@ def client(d: Database, bastion: str, reader: bool = False) -> int:
     env = dict(os.environ)
     # La contraseña va por el entorno del cliente: ni en argv (se ve en ps) ni en disco.
     try:
-        secret = password(d)
+        user, secret = credentials(d)
+        d.user = user
         if not secret and d.iam_auth and d.family == "postgres":
             secret = iam_token(d, host)  # IAM exige TLS: psql usa sslmode=prefer y RDS lo ofrece
             print("Autenticación por IAM (token de 15 minutos)")

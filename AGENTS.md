@@ -30,6 +30,8 @@ estructura; un arreglo en lo común (recorrido, SSO, terminal, empaquetado) suel
 
 - Las instancias que son miembro de un clúster no se listan: se entra por el endpoint del clúster (o el de lectura).
   La VPC del clúster se saca de sus miembros (`DescribeDBClusters` no la trae).
+- Los RDS Proxy van en su propio apartado (botón «Proxies»): el puerto es el de su destino (`DescribeDBProxyTargets`),
+  usuario y contraseña del secreto del proxy, y el endpoint `READ_ONLY` como de lectura. Su clave lleva `proxy:`.
 - DocumentDB y Neptune salen en la API de RDS: se listan y el túnel vale, pero no hay cliente.
 - El cliente se ejecuta dentro de la terminal (`python3 -m rds_connect --client …`): al salir se cierra el túnel.
 - Un bastión elegido a mano que ya no está en línea se ignora y se usa el primero de la lista.

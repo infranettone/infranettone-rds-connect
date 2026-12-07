@@ -52,12 +52,14 @@ class Database:
     iam_auth: bool = False
     reader_host: str = ""
     instance_class: str = ""
+    proxy: bool = False  # RDS Proxy: se entra igual, por el bastión, a su endpoint
     # Instancias con SSM en línea de la región: primero las de su VPC y las que se llaman «bastion», «jump»…
     bastions: list[Bastion] = field(default_factory=list)
 
     @property
     def key(self) -> str:
-        return f"{self.profile}/{self.region}/{self.id}"
+        # Un proxy puede llamarse como una base: el prefijo evita que compartan bastión elegido.
+        return f"{self.profile}/{self.region}/{'proxy:' if self.proxy else ''}{self.id}"
 
     @property
     def family(self) -> str:
@@ -88,7 +90,7 @@ class Database:
 
     def matches(self, text: str) -> bool:
         haystack = " ".join((self.id, self.profile, self.account, self.region, self.engine, self.host, self.vpc,
-                             self.instance_class, self.db_name)).lower()
+                             self.instance_class, self.db_name, "proxy" if self.proxy else "")).lower()
         return all(w in haystack for w in text.lower().split())
 
 
@@ -152,7 +154,8 @@ def _scan_region(sess, profile: str, account: str, region: str) -> list[Database
     vpc_of = {i["DBInstanceIdentifier"]: i.get("DBSubnetGroup", {}).get("VpcId", "") for i in instances}
     # Los clústeres de DocumentDB y Neptune también salen en la API de RDS: no se filtran, el túnel vale igual.
     clusters = [c for page in rds.get_paginator("describe_db_clusters").paginate() for c in page["DBClusters"]]
-    if not instances and not clusters:
+    proxies = _proxies(rds)
+    if not instances and not clusters and not proxies:
         return []
 
     found: list[Database] = []
@@ -178,6 +181,25 @@ def _scan_region(sess, profile: str, account: str, region: str) -> list[Database
             i.get("MasterUserSecret", {}).get("SecretArn", ""), i.get("IAMDatabaseAuthenticationEnabled", False),
             instance_class=i.get("DBInstanceClass", "")))
 
+    # Usuario maestro y su secreto gestionado, por id de clúster o instancia: para elegir el secreto del proxy.
+    masters = {c["DBClusterIdentifier"]: (c.get("MasterUsername", ""), c.get("MasterUserSecret", {}).get("SecretArn", ""))
+               for c in clusters}
+    masters.update({i["DBInstanceIdentifier"]: (i.get("MasterUsername", ""),
+                                                i.get("MasterUserSecret", {}).get("SecretArn", "")) for i in instances})
+    for p in proxies:
+        auth = p.get("Auth", [])
+        engine = PROXY_ENGINES.get(p.get("EngineFamily", ""), p.get("EngineFamily", "").lower())
+        target = next((masters[t] for t in p.get("TargetIds", []) if t in masters), ("", ""))
+        user, arn = _proxy_secret(sess, region, auth, *target)
+        found.append(Database(
+            profile, account, region, p["DBProxyName"], False, engine, "", p.get("Status", ""),
+            p.get("Endpoint", ""), p.get("Port") or DEFAULT_PORTS.get(engine, 0), p.get("VpcId", ""),
+            user=user, secret_arn=arn,
+            # Los otros secretos del proxy, para copiar su URL desde el menú.
+            related_secrets=[a["SecretArn"] for a in auth if a.get("SecretArn") and a["SecretArn"] != arn],
+            iam_auth=any(a.get("IAMAuth") == "REQUIRED" for a in auth),
+            reader_host=p.get("ReaderEndpoint", ""), proxy=True))
+
     bastions = _bastions(sess, region)
     secrets = _secrets(sess, region)
     for d in found:
@@ -185,6 +207,74 @@ def _scan_region(sess, profile: str, account: str, region: str) -> list[Database
         if not d.secret_arn:
             d.related_secrets = _related(secrets, d)
     return found
+
+
+# Por si no se puede leer el destino del proxy: el puerto por defecto del motor.
+PROXY_ENGINES = {"POSTGRESQL": "postgres", "MYSQL": "mysql", "SQLSERVER": "sqlserver"}
+DEFAULT_PORTS = {"postgres": 5432, "mysql": 3306, "sqlserver": 1433}
+
+
+def _proxies(rds) -> list[dict]:
+    """Proxies de la región, con el primer endpoint de solo lectura como «de lectura». Sin permiso, ninguno."""
+    try:
+        proxies = [p for page in rds.get_paginator("describe_db_proxies").paginate() for p in page["DBProxies"]]
+        if proxies:
+            readers = {}
+            for page in rds.get_paginator("describe_db_proxy_endpoints").paginate():
+                for e in page["DBProxyEndpoints"]:
+                    if e.get("TargetRole") == "READ_ONLY" and e.get("Status") == "available":
+                        readers.setdefault(e["DBProxyName"], e.get("Endpoint", ""))
+            for p in proxies:
+                p["ReaderEndpoint"] = readers.get(p["DBProxyName"], "")
+                p["Port"], p["TargetIds"] = _proxy_targets(rds, p["DBProxyName"])
+        return proxies
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _secret_user(sess, region: str, arn: str) -> str:
+    """Usuario del secreto del proxy (el proxy no tiene usuario maestro). Solo se queda el usuario: la contraseña
+    no sale de esta función ni llega a la caché. Sin permiso, vacío: el cliente lo volverá a intentar."""
+    try:
+        sm = sess.client("secretsmanager", region_name=region)
+        return json.loads(sm.get_secret_value(SecretId=arn)["SecretString"]).get("username", "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _proxy_targets(rds, name: str) -> tuple[int, list[str]]:
+    """Puerto e ids (clúster o instancia) del destino del proxy: escucha en el puerto de la base de detrás, y
+    DescribeDBProxies no lo trae."""
+    try:
+        targets = [t for page in rds.get_paginator("describe_db_proxy_targets").paginate(DBProxyName=name)
+                   for t in page["Targets"]]
+    except Exception:  # noqa: BLE001
+        return 0, []
+    # Primero el clúster o la instancia que se registró como destino; las instancias del clúster, después.
+    targets.sort(key=lambda t: t.get("Type") == "RDS_INSTANCE")
+    return next((t["Port"] for t in targets if t.get("Port")), 0), \
+        [t["RdsResourceId"] for t in targets if t.get("RdsResourceId")]
+
+
+def _proxy_secret(sess, region: str, auth: list[dict], master: str, master_secret: str) -> tuple[str, str]:
+    """(usuario, ARN) del secreto del proxy que usar por defecto: el del usuario maestro de la base de detrás.
+    Por orden: el secreto que RDS gestiona para el maestro, el que declara ese usuario en el proxy, el que lo
+    lleva dentro y, si ninguno, el primero."""
+    arns = [a["SecretArn"] for a in auth if a.get("SecretArn")]
+    if not arns:
+        return "", ""
+    if master_secret in arns:
+        return master, master_secret
+    if master:
+        hit = next((a["SecretArn"] for a in auth if a.get("SecretArn") and a.get("UserName") == master), "")
+        if hit:
+            return master, hit
+    users = {arn: _secret_user(sess, region, arn) for arn in arns}
+    hit = next((arn for arn, u in users.items() if master and u == master), "")
+    if hit:
+        return master, hit
+    first = next((a.get("UserName") for a in auth if a.get("SecretArn") == arns[0] and a.get("UserName")), "")
+    return first or users[arns[0]], arns[0]
 
 
 def _secrets(sess, region: str) -> list[dict]:
