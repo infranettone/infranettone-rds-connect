@@ -1,0 +1,33 @@
+AGENTS.md
+  s_ae98aa4d5a8bb9::t_28104b845783e3 34
+  s_ae98aa4d5a8bb9::t_c2676aa0f5f40a 33
+rds_connect/session.py
+  s_ae98aa4d5a8bb9::t_b851e50e98b0f1 94-95,108-109,165,167,171-182,216-217
+rds_connect/inventory.py
+  s_ae98aa4d5a8bb9::t_c2676aa0f5f40a 196,212,243-244,248-251,253-254
+  s_ae98aa4d5a8bb9::t_db72c10bddfaf2 184-188,192-193,197-199,229,245-247,252,255-277
+  s_ae98aa4d5a8bb9::t_d9177eb8d97dc7 233-242
+  s_ae98aa4d5a8bb9::t_b851e50e98b0f1 55,61-62,93,157-158,189-191,194-195,200-202,213-228,230-232
+  s_ae98aa4d5a8bb9::t_9011b19aa9c28b 278-279
+rds_connect/ui.py
+  s_ae98aa4d5a8bb9::t_d9177eb8d97dc7 222
+  s_ae98aa4d5a8bb9::t_db72c10bddfaf2 227-232
+  s_ae98aa4d5a8bb9::t_ceda0b4fd2c545 40-46,59,191,197-198,237-238,240-241,256-257,260,265-267
+  s_ae98aa4d5a8bb9::t_2c224b1d584100 106-107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9e5796c53ece71dafd47d82a1fac5cea06251aa5",
+  "prompts": {},
+  "sessions": {
+    "s_ae98aa4d5a8bb9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6ff550a8-d364-4cec-b854-3e3f6df85e3e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Raul Adamuz <radamuzc@gmail.com>"
+    }
+  }
+}
