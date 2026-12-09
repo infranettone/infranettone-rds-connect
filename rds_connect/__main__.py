@@ -34,7 +34,7 @@ def main() -> int:
     g.add_argument("--list", nargs="?", const="", metavar="FILTRO", help="lista las bases de datos (de la caché)")
     g.add_argument("--scan", action="store_true", help="recorre todas las cuentas y regiones")
     g.add_argument("--tunnel", metavar="BASE", help="abre el túnel (id, perfil/región/id o texto)")
-    g.add_argument("--client", metavar="BASE", help="túnel y psql/mysql con la contraseña de Secrets Manager")
+    g.add_argument("--client", metavar="BASE", help="túnel y psql/mysql (pide la contraseña)")
     parser.add_argument("--via", help="instancia (bastión) por la que pasa el túnel")
     parser.add_argument("--port", type=int, default=0, help="con --tunnel: puerto local")
     parser.add_argument("--reader", action="store_true", help="endpoint de lectura del clúster")

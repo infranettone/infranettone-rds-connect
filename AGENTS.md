@@ -8,7 +8,7 @@ estructura; un arreglo en lo común (recorrido, SSO, terminal, empaquetado) suel
 | Módulo | Qué hace |
 |---|---|
 | `rds_connect/inventory.py` | Perfiles × regiones en paralelo: clústeres e instancias de RDS y las EC2 con SSM en línea (bastiones, ordenados por VPC y nombre); caché en `~/.cache` |
-| `rds_connect/session.py` | Túnel `AWS-StartPortForwardingSessionToRemoteHost` en una terminal; cliente = túnel + psql/mysql con la contraseña de Secrets Manager o token IAM |
+| `rds_connect/session.py` | Túnel `AWS-StartPortForwardingSessionToRemoteHost` en una terminal; cliente = túnel + psql/mysql, que piden la contraseña |
 | `rds_connect/config.py` | `~/.config/infranettone-rds-connect/config.json`: perfiles omitidos, regiones, bastión por base |
 | `rds_connect/cheatsheet.py` | Chuleta de psql (solo datos: apartado → orden y descripción) |
 | `rds_connect/ui.py` | Lista agrupada por perfil, buscador, diálogos de túnel y bastión, preferencias |
@@ -23,8 +23,8 @@ estructura; un arreglo en lo común (recorrido, SSO, terminal, empaquetado) suel
 - Commits: título en español, **sin `Co-authored-by:`** ni ninguna otra línea de atribución. Releases: tag `v*` (SemVer).
 - Lo lento va en hilos y vuelve a la UI con `GLib.idle_add`.
 - A los procesos se les pasan listas, nunca un shell; perfil, región, bastión y endpoint se validan en `session._check`.
-- **Las contraseñas no se guardan ni van en argv**: de Secrets Manager al entorno del cliente (`PGPASSWORD`,
-  `MYSQL_PWD`) o al portapapeles, nunca a la caché.
+- **La app no lee ni copia contraseñas**: el cliente siempre la pide y el usuario la saca del secreto en la consola
+  (menú ⋯ → copiar la URL del secreto). Nada de `PGPASSWORD`, `MYSQL_PWD`, portapapeles ni caché.
 
 ## Detalles
 

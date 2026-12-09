@@ -221,8 +221,6 @@ class Window(Adw.ApplicationWindow):
         if d.user:
             items.append(("Copiar el usuario del proxy" if d.proxy else "Copiar el usuario maestro", lambda: self._copy(d.user)))
         if d.secret_arn:
-            items.append(("Copiar la contraseña (Secrets Manager)", lambda: self._copy_password(d)))
-        if d.secret_arn:
             items.append(("Copiar la URL del secreto", lambda: self._copy(d.secret_url)))
             if d.proxy:  # los otros secretos del proxy
                 for arn in d.related_secrets[:8]:
@@ -287,15 +285,6 @@ class Window(Adw.ApplicationWindow):
             fn(*args)
         except (RuntimeError, ValueError, OSError) as e:
             self.toast(str(e))
-
-    def _copy_password(self, d: Database) -> None:
-        def worker():
-            try:
-                secret = session.password(d)
-                GLib.idle_add(self._copy, secret, "la contraseña")
-            except Exception as e:  # noqa: BLE001 - sin permiso al secreto
-                GLib.idle_add(self.toast, f"No se puede leer el secreto: {e}")
-        threading.Thread(target=worker, daemon=True).start()
 
     def _login(self, profile: str) -> None:
         self._open(session.open_login, profile)

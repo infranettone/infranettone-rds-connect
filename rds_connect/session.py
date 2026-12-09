@@ -5,8 +5,6 @@ endpoint y el plugin la expone en 127.0.0.1. Todo va en una ventana de terminal;
 nunca por un shell, y se validan antes.
 """
 
-import json
-import os
 import re
 import shutil
 import socket
@@ -105,9 +103,8 @@ def banner(d: Database, bastion: str, local_port: int, reader: bool = False) -> 
         ("Bastión", via),
         ("Usuario", d.user),
         ("Base inicial", d.db_name or ("postgres" if d.family == "postgres" else "")),
-        ("Contraseña", "Secrets Manager (el secreto del proxy)" if d.secret_arn and d.proxy
-         else "Secrets Manager (gestionada por RDS)" if d.secret_arn
-         else "IAM (token)" if d.iam_auth else "la de siempre (no hay secreto enlazado)"),
+        ("Contraseña", "se pide al entrar: cópiala del secreto en la consola" if d.secret_arn
+         else "se pide al entrar"),
         ("Secreto", d.secret_url),
     ]
     width = max(len(k) for k, _ in rows)
@@ -162,33 +159,6 @@ def open_client(d: Database, bastion: str, reader: bool = False) -> None:
                *(["--reader"] if reader else [])], f"{d.id}")
 
 
-def _secret(d: Database) -> dict:
-    if not d.secret_arn:
-        return {}
-    import boto3
-
-    sm = boto3.Session(profile_name=d.profile, region_name=d.region).client("secretsmanager")
-    return json.loads(sm.get_secret_value(SecretId=d.secret_arn)["SecretString"])
-
-
-def password(d: Database) -> str:
-    """Contraseña maestra de Secrets Manager (si RDS la gestiona, o la del secreto del proxy), o vacío."""
-    return _secret(d).get("password", "")
-
-
-def credentials(d: Database) -> tuple[str, str]:
-    """(usuario, contraseña): el proxy no tiene usuario maestro, va en su secreto."""
-    s = _secret(d)
-    return d.user or s.get("username", ""), s.get("password", "")
-
-
-def iam_token(d: Database, host: str) -> str:
-    import boto3
-
-    rds = boto3.Session(profile_name=d.profile, region_name=d.region).client("rds")
-    return rds.generate_db_auth_token(DBHostname=host, Port=d.port, DBUsername=d.user)
-
-
 def _wait(tunnel: subprocess.Popen, port: int) -> None:
     # El plugin tarda unos segundos en abrir el puerto local.
     for _ in range(60):
@@ -210,33 +180,19 @@ def client(d: Database, bastion: str, reader: bool = False) -> int:
                            f"(o usa solo el túnel)")
     host = d.reader_host if reader and d.reader_host else d.host
     port = free_port()
-    env = dict(os.environ)
-    # La contraseña va por el entorno del cliente: ni en argv (se ve en ps) ni en disco.
-    try:
-        user, secret = credentials(d)
-        d.user = user
-        if not secret and d.iam_auth and d.family == "postgres":
-            secret = iam_token(d, host)  # IAM exige TLS: psql usa sslmode=prefer y RDS lo ofrece
-            print("Autenticación por IAM (token de 15 minutos)")
-    except Exception as e:  # noqa: BLE001 - sin permiso al secreto: que el cliente la pida
-        print(f"No se puede leer la contraseña ({e}): la pedirá el cliente")
-        secret = ""
+    # La contraseña no la lee la app: se pide siempre, y se saca a mano del secreto en la consola.
+    if not d.user or d.proxy:  # un proxy puede tener un secreto por usuario
+        d.user = input(f"Usuario [{d.user}]: " if d.user else "Usuario: ").strip() or d.user
     if d.family == "postgres":
-        cmd = [prog, "-h", "127.0.0.1", "-p", str(port), "-U", d.user, "-d", d.db_name or "postgres"]
-        if secret:
-            env["PGPASSWORD"] = secret
+        cmd = [prog, "-h", "127.0.0.1", "-p", str(port), "-U", d.user, "-d", d.db_name or "postgres", "-W"]
     else:
-        cmd = [prog, "--protocol=TCP", "-h", "127.0.0.1", "-P", str(port), "-u", d.user,
+        cmd = [prog, "--protocol=TCP", "-h", "127.0.0.1", "-P", str(port), "-u", d.user, "-p",
                *([d.db_name] if d.db_name else [])]
-        if secret:
-            env["MYSQL_PWD"] = secret
-        else:
-            cmd.insert(1, "-p")  # que la pida
     print(banner(d, bastion, port, reader), flush=True)
     tunnel = subprocess.Popen(tunnel_command(d, bastion, port, reader), stdout=subprocess.DEVNULL)
     try:
         _wait(tunnel, port)
-        return subprocess.run(cmd, env=env).returncode
+        return subprocess.run(cmd).returncode
     finally:
         tunnel.terminate()
         try:

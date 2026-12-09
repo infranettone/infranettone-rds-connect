@@ -31,11 +31,10 @@ Documentación para desarrollar: [AGENTS.md](AGENTS.md). Para conectar a las ins
 - El **bastión** se elige solo: una instancia con SSM en línea de la misma VPC, mejor si se llama «bastion», «jump»,
   «proxy»… En el menú ⋯ se puede elegir otro y se recuerda.
 - Por fila:
-  - **Cliente**: túnel y `psql` o `mariadb`/`mysql` en una terminal. Si RDS gestiona la contraseña maestra en
-    **Secrets Manager**, entra sin pedirla (va por el entorno del cliente, nunca en la línea de órdenes ni en disco);
-    con PostgreSQL y autenticación por IAM, con un token. Si no, la pide el cliente.
+  - **Cliente**: túnel y `psql` o `mariadb`/`mysql` en una terminal. La contraseña la pide siempre (en los proxies,
+    también el usuario): por seguridad la app no la lee; cópiala del secreto abriendo su URL en el navegador.
   - **Túnel**: solo el reenvío a `127.0.0.1` (el puerto de la base si está libre) para DBeaver, pgAdmin o tu aplicación.
-  - Menú ⋯: elegir el bastión, copiar endpoint, endpoint de lectura, usuario, contraseña o la URL del secreto en la consola
+  - Menú ⋯: elegir el bastión, copiar endpoint, endpoint de lectura, usuario o la URL del secreto en la consola
     de Secrets Manager, abrir la base en la consola.
 - **Comandos de psql** (botón 📖 de la barra): chuleta por apartados (navegar, permisos, exportar, tamaños,
   bloqueos, rendimiento…) con buscador; pulsar uno lo copia para pegarlo en el cliente.
