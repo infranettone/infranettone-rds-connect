@@ -1,0 +1,25 @@
+AGENTS.md
+  s_fb181b947e63f4::t_f2787bab7ea2c1 11,26-27
+rds_connect/session.py
+  s_fb181b947e63f4::t_9f5673c241cd91 106-107,183-185,187,189,195
+rds_connect/__main__.py
+  s_fb181b947e63f4::t_f2787bab7ea2c1 37
+README.md
+  s_fb181b947e63f4::t_f2787bab7ea2c1 34-35,37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b2c26f8427a335359d941602cd56729ececdf11e",
+  "prompts": {},
+  "sessions": {
+    "s_fb181b947e63f4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8abd7280-0965-44a0-ae13-688f518d645d",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Raul Adamuz <radamuzc@gmail.com>"
+    }
+  }
+}
