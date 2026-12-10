@@ -1,0 +1,21 @@
+rds_connect/session.py
+  s_91e9ffff5e3755::t_fb69b373250861 9,67-91,212
+rds_connect/ui.py
+  s_91e9ffff5e3755::t_fb69b373250861 217-222,287-307,340
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c37eea2784c34b68b4582a7657ca21a9eacabdee",
+  "prompts": {},
+  "sessions": {
+    "s_91e9ffff5e3755": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4b96653e-c06b-42e1-886c-a5798259285f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Raul Adamuz <radamuzc@gmail.com>"
+    }
+  }
+}
