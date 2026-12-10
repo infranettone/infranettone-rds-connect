@@ -214,8 +214,12 @@ class Window(Adw.ApplicationWindow):
         return row
 
     def _menu(self, d: Database) -> Gtk.MenuButton:
-        items = [("Elegir el bastión…", lambda: self._choose_bastion(d)),
-                 ("Copiar el endpoint", lambda: self._copy(f"{d.host}:{d.port}"))]
+        items = [("Elegir el bastión…", lambda: self._choose_bastion(d))]
+        if session.CLIENTS.get(d.family):
+            items.append((f"Copiar el comando de túnel y {session.client_for(d) or session.CLIENTS[d.family][0]}",
+                          lambda: self._copy_command(d, client=True)))
+        items += [("Copiar el comando de solo el túnel", lambda: self._copy_command(d)),
+                  ("Copiar el endpoint", lambda: self._copy(f"{d.host}:{d.port}"))]
         if d.reader_host:
             items.append(("Copiar el endpoint de lectura", lambda: self._copy(f"{d.reader_host}:{d.port}")))
         if d.user:
@@ -280,6 +284,27 @@ class Window(Adw.ApplicationWindow):
         Gdk.Display.get_default().get_clipboard().set(text)
         self.toast(f"Copiado: {shown or text}")
 
+    def _copy_command(self, d: Database, client: bool = False) -> None:
+        """Para correrlo a mano en una terminal: el túnel solo, o túnel + cliente en una línea de bash."""
+        try:
+            if client:
+                cmd = session.client_shell(d, self._bastion(d), session.free_port())
+            else:
+                cmd = shlex.join(session.tunnel_command(d, self._bastion(d), self._local_port(d)))
+        except ValueError as e:
+            self.toast(str(e) if self._bastion(d) else "No hay bastión con SSM en línea")
+            return
+        self._copy(cmd, "el comando con el cliente" if client else "el comando del túnel")
+
+    def _local_port(self, d: Database) -> int:
+        # El puerto de la base si está libre en este equipo: así sirven las conexiones ya guardadas en el cliente.
+        try:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", d.port))
+            return d.port
+        except OSError:
+            return session.free_port()
+
     def _open(self, fn, *args) -> None:
         try:
             fn(*args)
@@ -312,13 +337,7 @@ class Window(Adw.ApplicationWindow):
         d.present(self)
 
     def _tunnel(self, d: Database) -> None:
-        # El puerto de la base si está libre en este equipo: así sirven las conexiones ya guardadas en el cliente.
-        try:
-            with socket.socket() as s:
-                s.bind(("127.0.0.1", d.port))
-            default = d.port
-        except OSError:
-            default = session.free_port()
+        default = self._local_port(d)
         local = Adw.EntryRow(title="Puerto local", text=str(default))
         reader = Adw.SwitchRow(title="Endpoint de lectura", visible=bool(d.reader_host))
         rows = [local, reader]

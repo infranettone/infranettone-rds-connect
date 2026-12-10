@@ -6,6 +6,7 @@ nunca por un shell, y se validan antes.
 """
 
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -61,6 +62,31 @@ def tunnel_command(d: Database, bastion: str, local_port: int, reader: bool = Fa
     return ["aws", "ssm", "start-session", "--profile", d.profile, "--region", d.region, "--target", bastion,
             "--document-name", "AWS-StartPortForwardingSessionToRemoteHost",
             "--parameters", f"host={host},portNumber={d.port},localPortNumber={local_port}"]
+
+
+def client_command(d: Database, prog: str, port: int, user: str = "") -> list[str]:
+    """psql o mysql contra el túnel local; la contraseña la pide siempre el cliente."""
+    user = user or d.user
+    if d.family == "postgres":
+        return [prog, "-h", "127.0.0.1", "-p", str(port), "-U", user, "-d", d.db_name or "postgres", "-W"]
+    return [prog, "--protocol=TCP", "-h", "127.0.0.1", "-P", str(port), "-u", user, "-p",
+            *([d.db_name] if d.db_name else [])]
+
+
+def client_shell(d: Database, bastion: str, port: int, reader: bool = False) -> str | None:
+    """Túnel y cliente en una sola línea de bash, para pegarla en cualquier terminal (sin la app).
+
+    El túnel va en segundo plano, se espera a que abra el puerto y se cierra al salir del cliente.
+    """
+    family = CLIENTS.get(d.family)
+    if not family:
+        return None
+    prog = client_for(d) or family[0]
+    tunnel = shlex.join(tunnel_command(d, bastion, port, reader))
+    cli = shlex.join(client_command(d, prog, port, d.user or "USUARIO"))
+    return (f"( {tunnel} >/dev/null & t=$!; trap 'kill $t 2>/dev/null' EXIT; "
+            f"until (exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null; do "
+            f"kill -0 $t 2>/dev/null || exit 1; sleep 0.5; done; {cli} )")
 
 
 def login_command(profile: str) -> list[str]:
@@ -183,11 +209,7 @@ def client(d: Database, bastion: str, reader: bool = False) -> int:
     # La contraseña no la lee la app: se pide siempre, y se saca a mano del secreto en la consola.
     if not d.user or d.proxy:  # un proxy puede tener un secreto por usuario
         d.user = input(f"Usuario [{d.user}]: " if d.user else "Usuario: ").strip() or d.user
-    if d.family == "postgres":
-        cmd = [prog, "-h", "127.0.0.1", "-p", str(port), "-U", d.user, "-d", d.db_name or "postgres", "-W"]
-    else:
-        cmd = [prog, "--protocol=TCP", "-h", "127.0.0.1", "-P", str(port), "-u", d.user, "-p",
-               *([d.db_name] if d.db_name else [])]
+    cmd = client_command(d, prog, port)
     print(banner(d, bastion, port, reader), flush=True)
     tunnel = subprocess.Popen(tunnel_command(d, bastion, port, reader), stdout=subprocess.DEVNULL)
     try:
